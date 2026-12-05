@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.1.5
+- **Lyrics no longer start with the page header.** Lyrics came back with "<Title> Lyrics" glued to the first line and, for songs with a description, a preview of it plus "… Read More" (e.g. `Love Will Tear Us Apart LyricsThe lyrics ostensibly reflect…… Read More [Verse 1]`). The header is now removed whole, nested parts included. Song Meaning used the same scraper and is fixed too.
+- `search_genius` no longer lists the same song twice when Genius returns it as both the top result and a song hit.
+
+
 ## v1.1.4
 - **Failures now say why.** A failed lookup used to reach Viboplr as a bare error, so the app could only say "Genius couldn't answer". It now names the cause: a network Genius blocks with its Cloudflare bot check ("Genius is blocking requests from this network…"), rate limiting, a Genius server error, or the network error itself. Failures are also written to the plugin log.
 - A lyrics page Genius refuses is now reported as an error instead of "no lyrics found". A page that doesn't exist (404) is still "not found".

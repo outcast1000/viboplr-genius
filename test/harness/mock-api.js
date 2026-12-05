@@ -4,10 +4,18 @@ function makeMockApi(overrides) {
   overrides = overrides || {};
   const infoHandlers = {};
   const fetchCalls = [];
+  const toolHandlers = {};
 
   const api = {
     infoHandlers,
+    toolHandlers,
     fetchCalls,
+    assistant: {
+      onTool: function (name, handler) {
+        toolHandlers[name] = handler;
+        return function () { delete toolHandlers[name]; };
+      },
+    },
     log: function () {},
     network: {
       fetch: function (url, init) {

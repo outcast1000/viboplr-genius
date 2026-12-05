@@ -234,6 +234,35 @@ function activate(api) {
       .replace(/&#x2019;/g, "\u2019");
   }
 
+  // Remove every <div> that opens with a tag matching `openRe`, together with
+  // everything inside it. The divs nest (Genius's lyrics header holds the
+  // "<Title> Lyrics" line, the description preview and "Read More" in child
+  // divs), so the closing tag is found by counting depth: a lazy match to the
+  // first </div> left the rest of the header glued onto the lyrics.
+  function removeDivs(html, openRe) {
+    var out = "";
+    var pos = 0;
+    var tagRe = /<div\b[^>]*>|<\/div\s*>/gi;
+    while (pos < html.length) {
+      openRe.lastIndex = pos;
+      var start = openRe.exec(html);
+      if (!start) break;
+      out += html.slice(pos, start.index);
+      var depth = 1;
+      tagRe.lastIndex = start.index + start[0].length;
+      var tag;
+      var end = html.length;
+      while ((tag = tagRe.exec(html)) !== null) {
+        depth += tag[0].charAt(1) === "/" ? -1 : 1;
+        if (depth === 0) { end = tag.index + tag[0].length; break; }
+      }
+      pos = end;
+    }
+    return out + html.slice(pos);
+  }
+
+  var EXCLUDED_DIV = /<div\b[^>]*(?:data-exclude-from-selection="true"|class="[^"]*LyricsHeader)[^>]*>/gi;
+
   function scrapeLyrics(url) {
     return api.network.fetch(url).then(function (resp) {
       // A 404 is "no such page"; anything else is a failure worth reporting
@@ -248,8 +277,8 @@ function activate(api) {
         var match;
         while ((match = pattern.exec(html)) !== null) {
           var block = match[1];
-          // Remove elements excluded from selection (contributors, translations, etc.)
-          block = block.replace(/<div[^>]*data-exclude-from-selection="true"[^>]*>[\s\S]*?<\/div>/gi, "");
+          // Remove elements excluded from selection (the lyrics header, contributors, translations, etc.)
+          block = removeDivs(block, EXCLUDED_DIV);
           // Convert <br> to newlines
           block = block.replace(/<br\s*\/?>/gi, "\n");
           // Strip remaining HTML tags
@@ -279,11 +308,16 @@ function activate(api) {
       return geniusFetch(BASE_SEARCH + encodeURIComponent(query)).then(function (data) {
         var sections = (data && data.response && data.response.sections) || [];
         var out = [];
+        var seen = {};
         for (var s = 0; s < sections.length && out.length < limit; s++) {
           var hits = sections[s].hits || [];
           for (var h = 0; h < hits.length && out.length < limit; h++) {
             var r = hits[h].result;
             if (hits[h].type !== "song" || !r) continue;
+            // Genius lists a song under both "Top result" and "Songs".
+            var key = r.url || r.id;
+            if (key != null && seen[key]) continue;
+            if (key != null) seen[key] = true;
             out.push({
               title: r.title,
               artist: r.artist_names || null,

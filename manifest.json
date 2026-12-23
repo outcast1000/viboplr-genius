@@ -1,17 +1,21 @@
 {
   "id": "genius",
   "name": "Genius",
-  "version": "1.1.5",
+  "version": "1.2.0",
   "author": "Viboplr",
   "description": "Song explanations, artist descriptions, and album descriptions from Genius",
   "icon": "M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z",
   "minAppVersion": "1.0.85",
   "runtime": "worker",
   "permissions": [
-    "network:genius.com"
+    "network:genius.com",
+    "network:api.genius.com",
+    "env:GENIUS_ACCESS_TOKEN"
   ],
   "permissionReasons": {
-    "network:genius.com": "Look up lyrics, song explanations and annotations, and artist and album descriptions on Genius"
+    "network:genius.com": "Look up lyrics, song explanations and annotations, and artist and album descriptions on Genius",
+    "network:api.genius.com": "Read the same information from Genius's official API, which works on networks where the Genius site blocks apps",
+    "env:GENIUS_ACCESS_TOKEN": "Use Vibo's Genius API token"
   },
   "updateUrl": "https://github.com/outcast1000/viboplr-genius/releases/latest/download/update.json",
   "contributes": {
@@ -21,7 +25,9 @@
         {
           "name": "search_genius",
           "description": "Free-text Genius search (title, artist, or a lyric fragment) — returns candidate songs (title/artist/url). Use to resolve ambiguous metadata before an info fetch",
-          "categories": ["info"],
+          "categories": [
+            "info"
+          ],
           "readOnly": true,
           "inputSchema": {
             "type": "object",

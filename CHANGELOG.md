@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.2.0
+- **Works on networks where Genius blocks apps.** Song bios, annotations, artist descriptions and the assistant's Genius search now come from Genius's official API, using a token built into Vibo; there is nothing to set up. Needs a Vibo release that carries the token: older versions keep using genius.com as before. Lyrics and album reviews aren't available that way and still come from genius.com.
+- **The right song.** A lookup used to take the first result by the artist, whatever its title. The title must now match (accents, punctuation and tags such as "Remastered 2015" are ignored), and a title with such a tag is searched again without it.
+- Artist names match on whole words, so "Air" no longer matches "Jefferson Airplane".
+- Fewer requests: a track's bio, meaning and lyrics share one search.
+
 ## v1.1.5
 - **Lyrics no longer start with the page header.** Lyrics came back with "<Title> Lyrics" glued to the first line and, for songs with a description, a preview of it plus "… Read More" (e.g. `Love Will Tear Us Apart LyricsThe lyrics ostensibly reflect…… Read More [Verse 1]`). The header is now removed whole, nested parts included. Song Meaning used the same scraper and is fixed too.
 - `search_genius` no longer lists the same song twice when Genius returns it as both the top result and a song hit.

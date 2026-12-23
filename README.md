@@ -11,8 +11,18 @@ Viboplr's detail pages. The plugin contributes five **information types**:
 | `album_wiki` (Review) | album | Album description / review |
 | `lyrics` (Lyrics) | track | Plain-text lyrics scraped from the song page |
 
-All data is fetched on demand through the host's `api.network.fetch` (no API key
-required) and cached by the app per its information-type TTL.
+All data is fetched on demand through the host's `api.network.fetch` and cached
+by the app per its information-type TTL. Users need no API key: Vibo's release
+builds carry a shared, read-only access token (`GENIUS_ACCESS_TOKEN`, read with
+`api.env.get`). This repo holds no credentials.
+
+| Source | Used for |
+|---|---|
+| `api.genius.com` (official, needs the token) | search, song bio, annotations, artist about |
+| `genius.com` | lyrics and album review always; everything else when there is no token or the API call fails |
+
+`genius.com` sits behind a Cloudflare bot check that blocks some networks;
+`api.genius.com` doesn't. The token allows 10,000 calls a day across all users.
 
 Plugin id: `genius` (so an installed copy overrides the app's bundled built-in of
 the same id, if any).
@@ -23,9 +33,9 @@ develop/reload/debug workflow.
 ## Requirements
 
 None beyond the app itself — the plugin only uses `api.network.fetch` to reach
-`genius.com`. No external binaries, no credentials.
+`genius.com` and `api.genius.com`. No external binaries, no credentials.
 
-> Genius has no public, stable API for this data; the plugin queries Genius's
+> For what the official API lacks (or without a token) the plugin queries Genius's
 > internal `api/...` endpoints and scrapes the SSR lyrics markup. Genius can
 > change either at any time, which is exactly why this plugin lives in its own
 > repo with its own release cadence — patches ship without a host app release.

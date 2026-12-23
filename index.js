@@ -46,28 +46,223 @@ function activate(api) {
     });
   }
 
+  // --- Official API (api.genius.com) ---
+  // Vibo's release builds carry one read-only access token, shared by every
+  // install (10,000 calls a day in total). The official API isn't behind the
+  // bot check that blocks genius.com on some networks, so it is asked first;
+  // without a token, or when a call fails, the genius.com requests take over.
+  // It has no lyrics and can't look an album up by name: those stay on genius.com.
+
+  var API_BASE = "https://api.genius.com/";
+  var API_PAUSE_MS = 10 * 60 * 1000;
+  var apiPausedUntil = 0;
+  var tokenPromise = null;
+
+  function getToken() {
+    if (!tokenPromise) {
+      tokenPromise = api.env
+        ? Promise.resolve().then(function () {
+            return api.env.get("GENIUS_ACCESS_TOKEN");
+          }).catch(function () {
+            return null; // a Vibo version that doesn't know this variable
+          })
+        : Promise.resolve(null);
+    }
+    return tokenPromise;
+  }
+
+  // The `response` object, or null when the official API can't be used now.
+  function apiGet(path) {
+    return getToken().then(function (token) {
+      if (!token || Date.now() < apiPausedUntil) return null;
+      return api.network.fetch(API_BASE + path, {
+        headers: { Authorization: "Bearer " + token },
+      }).then(function (resp) {
+        if (resp.status === 200) {
+          return resp.json().then(function (data) { return (data && data.response) || null; });
+        }
+        // Token revoked: stop using it until the next start.
+        if (resp.status === 401) tokenPromise = Promise.resolve(null);
+        // Daily limit reached: leave it alone for a while.
+        if (resp.status === 429) apiPausedUntil = Date.now() + API_PAUSE_MS;
+        api.log("warn", "Genius API answered HTTP " + resp.status + "; using genius.com");
+        return null;
+      }).catch(function (e) {
+        api.log("warn", "Genius API failed: " + (e && e.message ? e.message : e) + "; using genius.com");
+        return null;
+      });
+    });
+  }
+
+  // Song hits for a free-text query, from the official API or genius.com.
+  function searchSongHits(query) {
+    var q = encodeURIComponent(query);
+    return apiGet("search?q=" + q).then(function (response) {
+      if (response) return songResults([response]);
+      return geniusFetch(BASE_SEARCH + q).then(function (data) {
+        return songResults((data && data.response && data.response.sections) || []);
+      });
+    });
+  }
+
+  function songResults(sections) {
+    var out = [];
+    sections.forEach(function (section) {
+      (section.hits || []).forEach(function (hit) {
+        if (hit.type === "song" && hit.result) out.push(hit.result);
+      });
+    });
+    return out;
+  }
+
+  // The plain text of a description, or undefined ("?" is Genius for "none").
+  function plainDescription(entity) {
+    var desc = entity && entity.description;
+    var plain = desc && desc.plain ? String(desc.plain).trim() : "";
+    return plain && plain !== "?" ? plain : undefined;
+  }
+
+  // --- Name matching ---
+
+  function foldName(s) {
+    return String(s || "")
+      .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/['\u2018\u2019\u201B`]/g, "")
+      .replace(/&/g, " and ")
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim();
+  }
+
+  // The name without its bracketed parts and " - Remastered 2011" style suffix.
+  function stripTags(s) {
+    return String(s || "").replace(/\([^)]*\)|\[[^\]]*\]/g, " ").replace(/\s[-\u2013\u2014]\s.*$/, "")
+      .replace(/\s+/g, " ").trim();
+  }
+
+  function baseName(s) {
+    return foldName(stripTags(s));
+  }
+
+  // Whole words only, so "Air" isn't found in "Jefferson Airplane".
+  function containsName(a, b) {
+    return !!a && !!b && ((" " + a + " ").indexOf(" " + b + " ") !== -1 || (" " + b + " ").indexOf(" " + a + " ") !== -1);
+  }
+
+  function artistMatches(result, artist) {
+    var wanted = foldName(artist);
+    var credit = result.artist_names || (result.primary_artist && result.primary_artist.name);
+    // Punctuation-only names ("!!!") fold to nothing: compare them as written.
+    if (!wanted) return String(credit || "").toLowerCase().indexOf(artist.toLowerCase()) !== -1;
+    return containsName(foldName(credit), wanted);
+  }
+
+  // 2 = same title, 1 = same but for a tag on ONE side ("Creep - Remastered"
+  // and "Creep"; never "Song (Part 1)" and "Song (Part 2)"), 0 = another song.
+  function titleScore(hitTitle, title) {
+    var hit = foldName(hitTitle);
+    var wanted = foldName(title);
+    if (!hit || !wanted) {
+      return String(hitTitle || "").trim().toLowerCase() === String(title).trim().toLowerCase() ? 2 : 0;
+    }
+    if (hit === wanted) return 2;
+    return hit === baseName(title) || wanted === baseName(hitTitle) ? 1 : 0;
+  }
+
   // --- Search helpers ---
 
+  // A track page asks for the bio, the meaning and the lyrics at once: one
+  // search answers all three. Failures aren't kept.
+  var songSearches = {};
+  var songSearchKeys = [];
+  var MAX_SONG_SEARCHES = 50;
+
   function searchSong(artist, title) {
-    var query = encodeURIComponent(title + " " + artist);
-    return geniusFetch(BASE_SEARCH + query).then(function (data) {
-      var sections = (data && data.response && data.response.sections) || [];
-      var artistLower = artist.toLowerCase();
-      for (var s = 0; s < sections.length; s++) {
-        var hits = sections[s].hits || [];
-        for (var h = 0; h < hits.length; h++) {
-          var hit = hits[h];
-          if (hit.type !== "song") continue;
-          var result = hit.result;
-          if (!result) continue;
-          var hitArtist = (result.artist_names || "").toLowerCase();
-          if (!hitArtist.includes(artistLower) && !artistLower.includes(hitArtist)) continue;
-          if (result.id && result.url) {
-            return { id: result.id, url: result.url };
-          }
+    var key = JSON.stringify([artist, title]);
+    if (songSearches[key]) return songSearches[key];
+    var search = findSong(artist, title);
+    songSearches[key] = search;
+    songSearchKeys.push(key);
+    if (songSearchKeys.length > MAX_SONG_SEARCHES) delete songSearches[songSearchKeys.shift()];
+    search.catch(function () {
+      delete songSearches[key];
+      songSearchKeys = songSearchKeys.filter(function (k) { return k !== key; });
+    });
+    return search;
+  }
+
+  function findSong(artist, title) {
+    return searchForSong(artist, title, title).then(function (found) {
+      // "Hey Jude - Remastered 2015" finds nothing on Genius; "Hey Jude" does.
+      var plainTitle = stripTags(title);
+      if (found || !plainTitle || plainTitle === title.trim()) return found;
+      return searchForSong(artist, title, plainTitle);
+    });
+  }
+
+  function searchForSong(artist, title, searchTitle) {
+    return searchSongHits(searchTitle + " " + artist).then(function (results) {
+      var best = null;
+      var bestScore = 0;
+      results.forEach(function (result) {
+        if (!result.id || !result.url || !artistMatches(result, artist)) return;
+        var score = titleScore(result.title, title);
+        if (score > bestScore) {
+          best = { id: result.id, url: result.url };
+          bestScore = score;
         }
+      });
+      return best;
+    });
+  }
+
+  // The song's description as plain text, or null.
+  function getSongAbout(found) {
+    return apiGet("songs/" + found.id + "?text_format=plain").then(function (response) {
+      if (response && response.song) {
+        var text = plainDescription(response.song);
+        return text ? { text: text, url: response.song.url || found.url } : null;
       }
-      return null;
+      return geniusFetch("https://genius.com/api/songs/" + found.id).then(function (songData) {
+        var song = (songData && songData.response && songData.response.song) || {};
+        var about = song.description_preview;
+        if (!about || about === "?") return null;
+        return { text: about, url: song.url || found.url };
+      });
+    });
+  }
+
+  // The official API searches songs only, so the artist is found through one
+  // of theirs. Null when it has no answer; genius.com is asked then.
+  function getArtistFromApi(name) {
+    var wanted = foldName(name);
+    if (!wanted) return Promise.resolve(null);
+    return apiGet("search?q=" + encodeURIComponent(name)).then(function (response) {
+      if (!response) return null;
+      var id = null;
+      songResults([response]).forEach(function (result) {
+        var credited = [result.primary_artist].concat(result.primary_artists || [], result.featured_artists || []);
+        credited.forEach(function (artist) {
+          if (id || !artist || !artist.id) return;
+          if (foldName(artist.name) === wanted || baseName(artist.name) === wanted) id = artist.id;
+        });
+      });
+      if (!id) return null;
+      return apiGet("artists/" + id + "?text_format=plain,html").then(function (artistResponse) {
+        var artist = artistResponse && artistResponse.artist;
+        if (!artist) return null;
+        var plain = plainDescription(artist);
+        // Found, with nothing written about them: genius.com has the same.
+        if (!plain) return { status: "not_found" };
+        return {
+          status: "ok",
+          value: {
+            summary: plain,
+            full: artist.description.html || undefined,
+            _meta: { url: artist.url, providerName: "Genius" },
+          },
+        };
+      });
     });
   }
 
@@ -121,29 +316,21 @@ function activate(api) {
 
   // --- Data fetchers ---
 
+  function getReferents(songId) {
+    var query = "referents?song_id=" + songId + "&per_page=50&text_format=plain";
+    return apiGet(query).then(function (response) {
+      if (response) return response.referents || [];
+      return geniusFetch("https://genius.com/api/" + query).then(function (data) {
+        return (data && data.response && data.response.referents) || [];
+      });
+    });
+  }
+
   function getSongExplanation(songId, songUrl) {
-    var songP = geniusFetch("https://genius.com/api/songs/" + songId);
-    var refsP = geniusFetch(
-      "https://genius.com/api/referents?song_id=" + songId + "&per_page=50&text_format=plain"
-    );
-    var lyricsUrl = songUrl || ("https://genius.com/songs/" + songId);
-    var lyricsP = scrapeLyrics(lyricsUrl).catch(function () { return null; });
-    return Promise.all([songP, refsP, lyricsP]).then(function (results) {
-      var songData = results[0];
-      var refsData = results[1];
-      var lyricsText = results[2];
-
-      var song = (songData && songData.response && songData.response.song) || {};
-      var about = song.description_preview || undefined;
-      if (about === "?" || about === "") about = undefined;
-      // Keep only the first paragraph (subsequent ones contain page chrome like Contributors/Translations)
-      if (about) {
-        var firstPara = about.split("\n")[0].trim();
-        about = firstPara || undefined;
-      }
-      var url = song.url || songUrl;
-
-      var referents = (refsData && refsData.response && refsData.response.referents) || [];
+    var lyricsP = scrapeLyrics(songUrl).catch(function () { return null; });
+    return Promise.all([getReferents(songId), lyricsP]).then(function (results) {
+      var referents = results[0];
+      var lyricsText = results[1];
       var annotations = [];
       for (var r = 0; r < referents.length; r++) {
         var ref = referents[r];
@@ -171,9 +358,8 @@ function activate(api) {
       }
 
       var result = {
-        overview: about,
         annotations: annotations,
-        _meta: { url: url, providerName: "Genius" },
+        _meta: { url: songUrl, providerName: "Genius" },
       };
       if (lyricsText) result.lyrics = lyricsText;
       return result;
@@ -305,26 +491,16 @@ function activate(api) {
       var query = typeof args.query === "string" ? args.query.trim() : "";
       if (!query) return Promise.reject(new Error('"query" (string) is required'));
       var limit = Math.min(10, Math.max(1, parseInt(args.limit, 10) || 5));
-      return geniusFetch(BASE_SEARCH + encodeURIComponent(query)).then(function (data) {
-        var sections = (data && data.response && data.response.sections) || [];
+      return searchSongHits(query).then(function (results) {
         var out = [];
         var seen = {};
-        for (var s = 0; s < sections.length && out.length < limit; s++) {
-          var hits = sections[s].hits || [];
-          for (var h = 0; h < hits.length && out.length < limit; h++) {
-            var r = hits[h].result;
-            if (hits[h].type !== "song" || !r) continue;
-            // Genius lists a song under both "Top result" and "Songs".
-            var key = r.url || r.id;
-            if (key != null && seen[key]) continue;
-            if (key != null) seen[key] = true;
-            out.push({
-              title: r.title,
-              artist: r.artist_names || null,
-              url: r.url || null,
-            });
-          }
-        }
+        results.forEach(function (r) {
+          // Genius lists a song under both "Top result" and "Songs".
+          var key = r.url || r.id;
+          if (out.length >= limit || (key != null && seen[key])) return;
+          if (key != null) seen[key] = true;
+          out.push({ title: r.title, artist: r.artist_names || null, url: r.url || null });
+        });
         return { matches: out };
       });
     });
@@ -338,13 +514,9 @@ function activate(api) {
     if (!artistName) return Promise.resolve({ status: "not_found" });
     return searchSong(artistName, entity.name).then(function (found) {
       if (!found) return { status: "not_found" };
-      return geniusFetch("https://genius.com/api/songs/" + found.id).then(function (songData) {
-        var song = (songData && songData.response && songData.response.song) || {};
-        var about = song.description_preview || undefined;
-        if (about === "?" || about === "") about = undefined;
+      return getSongAbout(found).then(function (about) {
         if (!about) return { status: "not_found" };
-        var url = song.url || found.url;
-        return { status: "ok", value: { summary: about, _meta: { url: url, providerName: "Genius" } } };
+        return { status: "ok", value: { summary: about.text, _meta: { url: about.url, providerName: "Genius" } } };
       });
     }).catch(errorResult);
   });
@@ -357,8 +529,6 @@ function activate(api) {
       if (!found) return { status: "not_found" };
       return getSongExplanation(found.id, found.url).then(function (result) {
         if (result.annotations.length === 0 && !result.lyrics) return { status: "not_found" };
-        // Strip overview — that belongs to song_bio
-        delete result.overview;
         return { status: "ok", value: result };
       });
     }).catch(errorResult);
@@ -366,11 +536,14 @@ function activate(api) {
 
   api.informationTypes.onFetch("artist_bio", function (entity) {
     if (entity.kind !== "artist") return Promise.resolve({ status: "not_found" });
-    return searchArtist(entity.name).then(function (found) {
-      if (!found) return { status: "not_found" };
-      return getArtistDescription(found.id, found.url).then(function (result) {
-        if (!result) return { status: "not_found" };
-        return { status: "ok", value: result };
+    return getArtistFromApi(entity.name).then(function (answer) {
+      if (answer) return answer;
+      return searchArtist(entity.name).then(function (found) {
+        if (!found) return { status: "not_found" };
+        return getArtistDescription(found.id, found.url).then(function (result) {
+          if (!result) return { status: "not_found" };
+          return { status: "ok", value: result };
+        });
       });
     }).catch(errorResult);
   });

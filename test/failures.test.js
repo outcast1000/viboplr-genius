@@ -23,7 +23,7 @@ function searchHitThen(page) {
   return function (url) {
     if (/api\/search/.test(url)) {
       return response(200, {}, { response: { sections: [{ hits: [{ type: "song", result: {
-        id: 1, url: "https://genius.com/Queen-bohemian-rhapsody-lyrics", artist_names: "Queen",
+        id: 1, url: "https://genius.com/Queen-bohemian-rhapsody-lyrics", title: "Bohemian Rhapsody", artist_names: "Queen",
       } }] }] } });
     }
     return page(url);
